@@ -1,4 +1,4 @@
-package tn.esprit.fleetpulse;
+package tn.esprit.fleetpulse.manual;
 
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestParam;
