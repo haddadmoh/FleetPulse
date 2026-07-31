@@ -1,9 +1,10 @@
-package tn.esprit.fleetpulse;
+package tn.esprit.fleetpulse.simulator;
 
 import jakarta.annotation.PostConstruct;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
+import tn.esprit.fleetpulse.producer.SensorReadingProducer;
 
 import java.util.LinkedHashMap;
 import java.util.Map;

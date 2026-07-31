@@ -3,6 +3,8 @@ package tn.esprit.fleetpulse;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import tn.esprit.fleetpulse.contract.SensorReading;
+import tn.esprit.fleetpulse.producer.SensorReadingProducer;
 
 import java.time.Instant;
 import java.util.UUID;

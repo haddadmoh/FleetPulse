@@ -1,4 +1,6 @@
-package tn.esprit.fleetpulse;
+package tn.esprit.fleetpulse.simulator;
+
+import tn.esprit.fleetpulse.contract.SensorReading;
 
 import java.time.Instant;
 import java.util.UUID;

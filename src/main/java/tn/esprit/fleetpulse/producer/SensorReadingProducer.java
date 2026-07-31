@@ -1,8 +1,9 @@
-package tn.esprit.fleetpulse;
+package tn.esprit.fleetpulse.producer;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.stereotype.Service;
+import tn.esprit.fleetpulse.contract.SensorReading;
 
 @Service
 public class SensorReadingProducer {

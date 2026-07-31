@@ -1,4 +1,4 @@
-package tn.esprit.fleetpulse;
+package tn.esprit.fleetpulse.contract;
 
 import java.time.Instant;
 

@@ -1,9 +1,10 @@
-package tn.esprit.fleetpulse;
+package tn.esprit.fleetpulse.consumer;
 
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.kafka.support.KafkaHeaders;
 import org.springframework.messaging.handler.annotation.Header;
 import org.springframework.stereotype.Component;
+import tn.esprit.fleetpulse.contract.SensorReading;
 
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
