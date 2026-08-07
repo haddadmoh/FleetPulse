@@ -36,4 +36,37 @@ public class KafkaTopicConfig {
                 .replicas(1)
                 .build();
     }
+
+    @Value("${app.kafka.registry-topic}")
+    private String fleetRegistryTopic;
+
+    /**
+     * Compacted, not time-retained: Kafka keeps only the latest record per
+     * truckId, forever, instead of deleting after a fixed period. This is
+     * what makes fleet-registry state (current truck identity) rather than
+     * history (like sensor-readings). Same partition count as
+     * sensor-readings -- required for the Alert Evaluator's join later,
+     * since a stream-table join needs both topics to have matching
+     * partitioning so the same task always sees a truck's readings and
+     * that truck's registry entry together.
+     */
+    @Bean
+    public NewTopic fleetRegistryTopic() {
+        return TopicBuilder.name(fleetRegistryTopic)
+                .partitions(6)
+                .replicas(1)
+                .compact()
+                .build();
+    }
+
+    @Value("${app.kafka.alerts-topic}")
+    private String alertsTopic;
+
+    @Bean
+    public NewTopic alertsTopic() {
+        return TopicBuilder.name(alertsTopic)
+                .partitions(3)
+                .replicas(1)
+                .build();
+    }
 }
