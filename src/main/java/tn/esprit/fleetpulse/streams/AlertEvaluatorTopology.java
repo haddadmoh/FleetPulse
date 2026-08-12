@@ -7,32 +7,26 @@ import org.apache.kafka.streams.kstream.Consumed;
 import org.apache.kafka.streams.kstream.KStream;
 import org.apache.kafka.streams.kstream.KTable;
 import org.apache.kafka.streams.kstream.Produced;
+import org.apache.kafka.streams.state.KeyValueStore;
+import org.apache.kafka.streams.state.StoreBuilder;
+import org.apache.kafka.streams.state.Stores;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import tn.esprit.fleetpulse.config.JsonSerdeFactory;
 import tn.esprit.fleetpulse.contract.Alert;
-import tn.esprit.fleetpulse.contract.AlertThresholds;
 import tn.esprit.fleetpulse.contract.FleetVehicle;
 import tn.esprit.fleetpulse.contract.SensorReading;
 
-import java.time.Duration;
-import java.time.Instant;
-import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
-
 /**
- * Alert Evaluator: registry join, threshold rules, and alert suppression.
- *
- * Suppression note: the map below is a simple in-memory guard, not a real
- * Kafka Streams state store. It stops the obvious flood -- one alert per
- * breach window instead of one per reading -- but it has two known
- * limitations, stated plainly rather than hidden: it resets on app
- * restart (a truck already breaching will re-alert once after a restart),
- * and it would not be correct if this app ever ran as multiple instances
- * (each instance would have its own map, unaware of the others). Both are
- * fixed by moving this to a proper state store, which is the same
- * mechanism the rolling statistical baseline will need -- a reasonable
- * next step, not done here to keep this change small and checkable.
+ * Alert Evaluator: registry join, then per-reading evaluation (fixed
+ * thresholds, EWMA-baseline statistical deviation, suppression) delegated
+ * to AlertEvaluatorProcessor -- a Processor API step wired into this DSL
+ * topology via two registered state stores. Unlike a plain KStream
+ * .filter() chain, the processor's state (per-truck baseline, per-rule
+ * last-alert time) is durable: backed by an internal Kafka changelog topic
+ * per store, so it survives an app restart and would shard correctly
+ * across multiple instances, instead of resetting like the previous
+ * in-memory ConcurrentHashMap did.
  */
 @Component
 public class AlertEvaluatorTopology {
@@ -51,16 +45,14 @@ public class AlertEvaluatorTopology {
     @Value("${app.alerts.suppression-window-seconds:120}")
     private long suppressionWindowSeconds;
 
-    // Keyed by "truckId:ruleId" -> last time an alert of that type was
-    // actually published for that truck. See class-level note on limits.
-    private final ConcurrentHashMap<String, Instant> lastAlertAt = new ConcurrentHashMap<>();
-
     public AlertEvaluatorTopology(StreamsBuilder streamsBuilder) {
         this.streamsBuilder = streamsBuilder;
     }
 
     @PostConstruct
     void buildTopology() {
+        registerStateStores();
+
         var readingSerde = JsonSerdeFactory.forType(SensorReading.class);
         var vehicleSerde = JsonSerdeFactory.forType(FleetVehicle.class);
         var alertSerde = JsonSerdeFactory.forType(Alert.class);
@@ -72,66 +64,26 @@ public class AlertEvaluatorTopology {
                 fleetRegistryTopic, Consumed.with(Serdes.String(), vehicleSerde));
 
         KStream<String, Alert> alerts = readings
-                .join(registry, this::evaluate)
-                .filter((truckId, alert) -> alert != null)
-                .filter((truckId, alert) -> shouldPublish(alert));
+                .join(registry, EnrichedReading::new)
+                .process(() -> new AlertEvaluatorProcessor
+                                (suppressionWindowSeconds),
+                        AlertEvaluatorProcessor.BASELINE_STORE, AlertEvaluatorProcessor.SUPPRESSION_STORE);
 
         alerts.to(alertsTopic, Produced.with(Serdes.String(), alertSerde));
     }
 
-    /**
-     * True if enough time has passed since the last published alert of this
-     * exact (truckId, ruleId) combination. Also records this alert as "just
-     * published" when it returns true, so the next check sees the updated time.
-     */
-    private boolean shouldPublish(Alert alert) {
-        String key = alert.truckId() + ":" + alert.ruleId();
-        Instant now = alert.triggeredAt();
-        Instant last = lastAlertAt.get(key);
+    private void registerStateStores() {
+        StoreBuilder<KeyValueStore<String, TruckBaseline>> baselineStore = Stores.keyValueStoreBuilder(
+                Stores.persistentKeyValueStore(AlertEvaluatorProcessor.BASELINE_STORE),
+                Serdes.String(),
+                JsonSerdeFactory.forType(TruckBaseline.class));
 
-        if (last != null && Duration.between(last, now).getSeconds() < suppressionWindowSeconds) {
-            return false; // still within the suppression window, drop it
-        }
+        StoreBuilder<KeyValueStore<String, Long>> suppressionStore = Stores.keyValueStoreBuilder(
+                Stores.persistentKeyValueStore(AlertEvaluatorProcessor.SUPPRESSION_STORE),
+                Serdes.String(),
+                Serdes.Long());
 
-        lastAlertAt.put(key, now);
-        return true;
-    }
-
-    private Alert evaluate(SensorReading reading, FleetVehicle vehicle) {
-        if (reading.speedKmh() > 200 || reading.temperatureCelsius() < -40 || reading.temperatureCelsius() > 60) {
-            return buildAlert(reading, vehicle, Alert.RuleId.SENSOR_FAULT, Alert.Severity.CRITICAL,
-                    reading.temperatureCelsius(), 0.0);
-        }
-
-        AlertThresholds.TemperatureBand band = AlertThresholds.bandFor(vehicle.cargoType());
-        double temp = reading.temperatureCelsius();
-
-        if (temp > band.max()) {
-            return buildAlert(reading, vehicle, Alert.RuleId.TEMP_HIGH, Alert.Severity.CRITICAL,
-                    temp, band.max());
-        }
-        if (temp < band.min()) {
-            return buildAlert(reading, vehicle, Alert.RuleId.TEMP_LOW, Alert.Severity.WARNING,
-                    temp, band.min());
-        }
-
-        return null;
-    }
-
-    private Alert buildAlert(SensorReading reading, FleetVehicle vehicle,
-                             Alert.RuleId ruleId, Alert.Severity severity,
-                             double observedValue, double threshold) {
-        return new Alert(
-                Alert.CURRENT_SCHEMA_VERSION,
-                UUID.randomUUID().toString(),
-                reading.eventId(),
-                reading.truckId(),
-                ruleId,
-                severity,
-                observedValue,
-                threshold,
-                vehicle.cargoType(),
-                Instant.now()
-        );
+        streamsBuilder.addStateStore(baselineStore);
+        streamsBuilder.addStateStore(suppressionStore);
     }
 }

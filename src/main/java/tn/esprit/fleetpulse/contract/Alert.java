@@ -25,6 +25,15 @@ public record Alert(
 
         RuleId ruleId,
 
+        /**
+         * Which sensor field deviated for a STATISTICAL_DEVIATION alert
+         * (the worst-z-score field, see TruckBaseline.mostAnomalous). Null
+         * for every other ruleId -- a threshold or sensor-fault alert is
+         * already about temperature by definition, so this would be
+         * redundant there.
+         */
+        DeviatedField deviatedField,
+
         Severity severity,
 
         /** The measured value that caused this alert (e.g. the temperature). */
@@ -43,7 +52,7 @@ public record Alert(
 
         Instant triggeredAt
 ) {
-    public static final int CURRENT_SCHEMA_VERSION = 1;
+    public static final int CURRENT_SCHEMA_VERSION = 2;
 
     public enum RuleId {
         /** Temperature above the cargo type's band maximum. */
@@ -65,5 +74,10 @@ public record Alert(
 
     public enum Severity {
         WARNING, CRITICAL
+    }
+
+    /** Which SensorReading field a STATISTICAL_DEVIATION alert was about. */
+    public enum DeviatedField {
+        TEMPERATURE, SPEED, BATTERY
     }
 }
