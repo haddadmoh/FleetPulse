@@ -69,4 +69,23 @@ public class KafkaTopicConfig {
                 .replicas(1)
                 .build();
     }
+
+    @Value("${app.kafka.dlt-topic:${app.kafka.topic}.DLT}")
+    private String sensorReadingsDltTopic;
+
+    /**
+     * Where a sensor-readings message lands if a consumer's deserializer
+     * can't parse it (see KafkaErrorHandlingConfig, DltInspectorConsumer).
+     * One partition: DLT volume is expected to be rare, and the Inspector
+     * reads it as a single human-reviewed stream -- no ordering or
+     * throughput reason to shard it. Named by nested default so it always
+     * tracks app.kafka.topic without a second property to keep in sync.
+     */
+    @Bean
+    public NewTopic sensorReadingsDltTopic() {
+        return TopicBuilder.name(sensorReadingsDltTopic)
+                .partitions(1)
+                .replicas(1)
+                .build();
+    }
 }

@@ -23,6 +23,5 @@ public class SensorReadingProducer {
         // partition, in order. So all of truck-1's readings stay ordered
         // relative to each other, even though the topic has multiple partitions.
         kafkaTemplate.send(topic, reading.truckId(), reading);
-        System.out.println("Produced reading: " + reading);
     }
 }
