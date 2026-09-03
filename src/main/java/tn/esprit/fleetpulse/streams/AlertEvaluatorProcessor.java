@@ -10,6 +10,7 @@ import tn.esprit.fleetpulse.contract.FleetVehicle;
 import tn.esprit.fleetpulse.contract.SensorReading;
 
 import java.time.Instant;
+import java.util.Random;
 import java.util.UUID;
 
 /**
@@ -22,24 +23,37 @@ import java.util.UUID;
  *      field (temperature, speed, battery) against this truck's own EWMA
  *      baseline (see TruckBaseline) and reports whichever field deviated
  *      most.
- * Both the baseline and the suppression window are held in Kafka Streams
- * state stores, not in-process memory -- correct across app restarts and,
- * if this ever scales to multiple instances, across those too, since
- * Streams shards a store's keys the same way it shards the input topics.
+ *   4. Multivariate anomaly -- only checked if none of the above fired.
+ *      Feeds the reading to this truck's TruckAnomalyModel (IsolationForest
+ *      over temperature/speed/battery jointly, see that class) and flags it
+ *      if the model scores it above its own trained threshold. Catches
+ *      combinations that are individually unremarkable but jointly unusual,
+ *      which the per-field checks above structurally can't see -- and, by
+ *      only running on readings that already passed those checks, only ever
+ *      learns "normal" from readings not already known-anomalous some
+ *      cheaper way.
+ * The baseline, the suppression window, and the anomaly model are all held
+ * in Kafka Streams state stores, not in-process memory -- correct across
+ * app restarts and, if this ever scales to multiple instances, across those
+ * too, since Streams shards a store's keys the same way it shards the input
+ * topics.
  */
 public class AlertEvaluatorProcessor implements Processor<String, EnrichedReading, String, Alert> {
 
     static final String BASELINE_STORE = "truck-baseline-store";
     static final String SUPPRESSION_STORE = "alert-suppression-store";
+    static final String ANOMALY_MODEL_STORE = "anomaly-model-store";
 
     /** A statistical alert this much past the sigma line is CRITICAL, not WARNING. */
     private static final double CRITICAL_SIGMA_MULTIPLIER = 1.5;
 
     private final long suppressionWindowSeconds;
+    private final Random random = new Random();
 
     private ProcessorContext<String, Alert> context;
     private KeyValueStore<String, TruckBaseline> baselineStore;
     private KeyValueStore<String, Long> suppressionStore;
+    private KeyValueStore<String, TruckAnomalyModel.TruckAnomalyModelState> anomalyModelStore;
 
     AlertEvaluatorProcessor(long suppressionWindowSeconds) {
         this.suppressionWindowSeconds = suppressionWindowSeconds;
@@ -50,6 +64,7 @@ public class AlertEvaluatorProcessor implements Processor<String, EnrichedReadin
         this.context = context;
         this.baselineStore = context.getStateStore(BASELINE_STORE);
         this.suppressionStore = context.getStateStore(SUPPRESSION_STORE);
+        this.anomalyModelStore = context.getStateStore(ANOMALY_MODEL_STORE);
     }
 
     @Override
@@ -80,7 +95,17 @@ public class AlertEvaluatorProcessor implements Processor<String, EnrichedReadin
         // become its new "normal" over time, not be excluded forever.
         updateBaseline(reading);
 
-        return thresholdAlert != null ? thresholdAlert : statisticalAlert;
+        if (thresholdAlert != null) {
+            return thresholdAlert;
+        }
+        if (statisticalAlert != null) {
+            return statisticalAlert;
+        }
+        // Unlike updateBaseline above, the anomaly model only observes
+        // readings that reach this point -- already confirmed unremarkable
+        // by the cheaper checks -- so it never learns "normal" from a
+        // reading that's already known-anomalous some other way.
+        return evaluateMultivariateAnomaly(reading, vehicle);
     }
 
     private boolean isSensorFault(SensorReading reading) {
@@ -136,6 +161,35 @@ public class AlertEvaluatorProcessor implements Processor<String, EnrichedReadin
         }
         baselineStore.put(key, current.update(
                 reading.temperatureCelsius(), reading.speedKmh(), reading.batteryPercent()));
+    }
+
+    /**
+     * Loads this truck's anomaly model, observes the current reading,
+     * retrains if due, and flags the reading if it scores above the
+     * model's own threshold -- then persists the updated state regardless
+     * of whether an alert fired, since observe() always advances the
+     * buffer and retrain countdown either way.
+     */
+    private Alert evaluateMultivariateAnomaly(SensorReading reading, FleetVehicle vehicle) {
+        String key = reading.truckId();
+        TruckAnomalyModel.TruckAnomalyModelState state = anomalyModelStore.get(key);
+        TruckAnomalyModel model = state == null ? new TruckAnomalyModel() : TruckAnomalyModel.fromState(state);
+
+        IsolationTree.Point point = new IsolationTree.Point(
+                reading.temperatureCelsius(), reading.speedKmh(), reading.batteryPercent());
+        model.observe(point);
+        if (model.isDueForRetrain()) {
+            model.retrain(random);
+        }
+
+        Alert alert = null;
+        if (model.hasModel() && model.isAnomalous(point)) {
+            alert = buildAlert(reading, vehicle, Alert.RuleId.MULTIVARIATE_ANOMALY, null, Alert.Severity.WARNING,
+                    model.anomalyScore(point), model.anomalyThreshold());
+        }
+
+        anomalyModelStore.put(key, model.toState());
+        return alert;
     }
 
     /**

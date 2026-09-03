@@ -29,21 +29,28 @@ public record Alert(
          * Which sensor field deviated for a STATISTICAL_DEVIATION alert
          * (the worst-z-score field, see TruckBaseline.mostAnomalous). Null
          * for every other ruleId -- a threshold or sensor-fault alert is
-         * already about temperature by definition, so this would be
-         * redundant there.
+         * already about temperature by definition, and MULTIVARIATE_ANOMALY
+         * is about temperature/speed/battery jointly, not any single field,
+         * so this would be redundant or meaningless there.
          */
         DeviatedField deviatedField,
 
         Severity severity,
 
-        /** The measured value that caused this alert (e.g. the temperature). */
+        /**
+         * The measured value that caused this alert (e.g. the temperature)
+         * for every rule except MULTIVARIATE_ANOMALY, where this is instead
+         * the TruckAnomalyModel's normalized anomaly score for the reading
+         * -- a model output, not a physical measurement.
+         */
         double observedValue,
 
         /**
          * The limit in force at evaluation time -- band edge for a threshold
-         * rule, or the computed mean +/- (sigma * stddev) for a statistical
-         * rule. Copied onto the event so a historical alert stays
-         * interpretable even if thresholds are retuned later.
+         * rule, computed mean +/- (sigma * stddev) for a statistical rule,
+         * or the model's own 90th-percentile anomaly-score threshold for
+         * MULTIVARIATE_ANOMALY. Copied onto the event so a historical alert
+         * stays interpretable even if thresholds are retuned later.
          */
         double threshold,
 
@@ -69,7 +76,16 @@ public record Alert(
          * a failing sensor, not a real event -- kept separate from the
          * other rules so it isn't mistaken for an actual cargo breach.
          */
-        SENSOR_FAULT
+        SENSOR_FAULT,
+        /**
+         * TruckAnomalyModel (IsolationForest over temperature/speed/battery
+         * jointly) scored this reading above its own 90th-percentile
+         * anomaly threshold. Only evaluated when none of the three rules
+         * above already fired -- catches combinations that are individually
+         * unremarkable but jointly unusual, which per-field checks can't
+         * see. Always WARNING for now; no CRITICAL tier defined yet.
+         */
+        MULTIVARIATE_ANOMALY
     }
 
     public enum Severity {

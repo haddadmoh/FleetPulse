@@ -67,7 +67,8 @@ public class AlertEvaluatorTopology {
                 .join(registry, EnrichedReading::new)
                 .process(() -> new AlertEvaluatorProcessor
                                 (suppressionWindowSeconds),
-                        AlertEvaluatorProcessor.BASELINE_STORE, AlertEvaluatorProcessor.SUPPRESSION_STORE);
+                        AlertEvaluatorProcessor.BASELINE_STORE, AlertEvaluatorProcessor.SUPPRESSION_STORE,
+                        AlertEvaluatorProcessor.ANOMALY_MODEL_STORE);
 
         alerts.to(alertsTopic, Produced.with(Serdes.String(), alertSerde));
     }
@@ -83,7 +84,17 @@ public class AlertEvaluatorTopology {
                 Serdes.String(),
                 Serdes.Long());
 
+        // Only the rolling buffer + retrain countdown are persisted here, not
+        // the IsolationForest itself -- see TruckAnomalyModel's class javadoc
+        // for why.
+        StoreBuilder<KeyValueStore<String, TruckAnomalyModel.TruckAnomalyModelState>> anomalyModelStore =
+                Stores.keyValueStoreBuilder(
+                        Stores.persistentKeyValueStore(AlertEvaluatorProcessor.ANOMALY_MODEL_STORE),
+                        Serdes.String(),
+                        JsonSerdeFactory.forType(TruckAnomalyModel.TruckAnomalyModelState.class));
+
         streamsBuilder.addStateStore(baselineStore);
         streamsBuilder.addStateStore(suppressionStore);
+        streamsBuilder.addStateStore(anomalyModelStore);
     }
 }
