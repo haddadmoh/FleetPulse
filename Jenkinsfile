@@ -4,6 +4,9 @@ pipeline {
     environment {
         IMAGE_NAME = "mouhamedhaddad/fleetpulse"
         IMAGE_TAG = "${env.BUILD_NUMBER}"
+        JAVA_HOME = "/opt/jdk-23.0.2+7"
+        PATH = "${JAVA_HOME}/bin:${env.PATH}"
+        KUBECONFIG = "/var/lib/jenkins/.kube/config"
     }
 
     stages {
@@ -23,7 +26,11 @@ pipeline {
         stage('Docker Push') {
             steps {
                 withCredentials([usernamePassword(credentialsId: 'dockerhub-credentials', usernameVariable: 'DOCKER_USER', passwordVariable: 'DOCKER_PASS')]) {
-                    sh 'echo $DOCKER_PASS | docker login -u $DOCKER_USER --password-stdin'
+                    sh '''
+                        echo "$DOCKER_PASS" | docker login \
+                            -u "$DOCKER_USER" \
+                            --password-stdin
+                    '''
                     sh "docker push ${IMAGE_NAME}:${IMAGE_TAG}"
                 }
             }
@@ -31,9 +38,20 @@ pipeline {
 
         stage('Deploy to Kubernetes') {
             steps {
-                sh "sed -i 's|image:.*|image: ${IMAGE_NAME}:${IMAGE_TAG}|' fleetpulse-deployment.yaml"
-                sh 'kubectl apply -f fleetpulse-deployment.yaml -n fleetpulse'
+                sh """
+                    kubectl set image deployment/fleetpulse fleetpulse=${IMAGE_NAME}:${IMAGE_TAG} -n fleetpulse
+                    kubectl rollout status deployment/fleetpulse -n fleetpulse --timeout=180s
+                """
             }
+        }
+    }
+
+    post {
+        success {
+            echo "Pipeline succeeded: ${IMAGE_NAME}:${IMAGE_TAG} deployed."
+        }
+        failure {
+            echo "Pipeline failed."
         }
     }
 }
