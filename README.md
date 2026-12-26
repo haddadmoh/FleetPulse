@@ -1,93 +1,117 @@
-# kafka-event-driven-backend
+# FleetPulse
 
+**Event-driven fleet monitoring and real-time telemetry processing platform.**
 
+FleetPulse is a Java backend application designed to simulate and monitor a refrigerated delivery fleet using Apache Kafka and Kafka Streams. It processes continuous telemetry, persists sensor readings, detects abnormal behavior and generates alerts for potential cold-chain risks.
+
+Developed during a two-month engineering internship, the project explores event-driven architecture, distributed stream processing, reliable message consumption and CI/CD.
+
+## Technology stack
+
+| Component | Technology |
+| --- | --- |
+| Backend | Java 23, Spring Boot 4.1.0 |
+| Messaging | Apache Kafka (KRaft) |
+| Stream processing | Kafka Streams |
+| Database | TimescaleDB / PostgreSQL, Spring Data JPA |
+| Build | Maven |
+| Containerization | Docker |
+| CI/CD | Jenkins |
+
+## Key features
+
+- Continuous telemetry simulation for 10 refrigerated trucks, with readings every three seconds.
+- Partitioned Kafka topics keyed by truck ID for per-vehicle ordering.
+- Stream-table joins to enrich telemetry with fleet registry data.
+- Cargo-specific temperature thresholds and sensor fault detection.
+- Online statistical anomaly detection using exponentially weighted moving averages (EWMA) across temperature, speed and battery level.
+- Persistent Kafka Streams state stores for rolling baselines and duplicate alert suppression.
+- Idempotent telemetry persistence in TimescaleDB.
+- Dead Letter Topic handling for malformed messages in the persistence consumer, with a read-only REST inspection endpoint.
+- Versioned event contracts and event identifiers for traceability.
+- Experimental custom Isolation Forest implementation for unsupervised multivariate anomaly detection.
+
+## System architecture
+
+```mermaid
+flowchart TD
+    S[Telemetry Simulator] --> T[sensor-readings]
+    R[Fleet Registry Producer] --> F[fleet-registry]
+    T --> P[Persistence Consumer]
+    P --> DB[(TimescaleDB)]
+    T --> E[Kafka Streams Alert Evaluator]
+    F --> E
+    E <--> B[(Baseline State Store)]
+    E <--> A[(Alert Suppression Store)]
+    E --> AL[alerts]
+    P -->|Deserialization failure| D[sensor-readings.DLT]
+    D --> I[DLT Inspector]
+    I --> API[REST API]
+```
+
+For detailed design decisions and known limitations, see [ARCHITECTURE.md](ARCHITECTURE.md).
+
+## Kafka topics
+
+| Topic | Partitions | Purpose |
+| --- | ---: | --- |
+| `sensor-readings` | 6 | Continuous vehicle telemetry |
+| `fleet-registry` | 6 | Compacted fleet metadata |
+| `alerts` | 3 | Generated alert events |
+| `sensor-readings.DLT` | 1 | Malformed records from the persistence consumer |
 
 ## Getting started
 
-To make it easy for you to get started with GitLab, here's a list of recommended next steps.
+### Prerequisites
 
-Already a pro? Just edit this README.md and make it your own. Want to make it easy? [Use the template at the bottom](#editing-this-readme)!
+- JDK 23
+- Apache Kafka broker (KRaft mode)
+- TimescaleDB / PostgreSQL instance
+- Git
+- Docker and Jenkins for containerization and pipeline workflows, as applicable
 
-## Add your files
+### Clone and configure
 
-* [Create](https://docs.gitlab.com/ee/user/project/repository/web_editor.html#create-a-file) or [upload](https://docs.gitlab.com/ee/user/project/repository/web_editor.html#upload-a-file) files
-* [Add files using the command line](https://docs.gitlab.com/topics/git/add_files/#add-files-to-a-git-repository) or push an existing Git repository with the following command:
-
+```bash
+git clone https://github.com/haddadmoh/FleetPulse.git
+cd FleetPulse
+git checkout dev
 ```
-cd existing_repo
-git remote add origin https://gitlab-st.proxym-group.net/rahma.cherif/kafka-event-driven-backend.git
-git branch -M main
-git push -uf origin main
+
+Configure `src/main/resources/application.properties` for your Kafka and database environment. The relevant Spring properties include:
+
+```properties
+spring.kafka.bootstrap-servers=localhost:9092
+spring.datasource.url=jdbc:postgresql://localhost:5432/fleetpulse
+spring.datasource.username=${DB_USERNAME}
+spring.datasource.password=${DB_PASSWORD}
 ```
 
-## Integrate with your tools
+These are example values. Create or configure the required database and schema for your environment before starting the application. Do not commit real credentials.
 
-* [Set up project integrations](https://gitlab-st.proxym-group.net/rahma.cherif/kafka-event-driven-backend/-/settings/integrations)
+### Build and run
 
-## Collaborate with your team
+```bash
+./mvnw clean package
+./mvnw spring-boot:run
+```
 
-* [Invite team members and collaborators](https://docs.gitlab.com/ee/user/project/members/)
-* [Create a new merge request](https://docs.gitlab.com/ee/user/project/merge_requests/creating_merge_requests.html)
-* [Automatically close issues from merge requests](https://docs.gitlab.com/ee/user/project/issues/managing_issues.html#closing-issues-automatically)
-* [Enable merge request approvals](https://docs.gitlab.com/ee/user/project/merge_requests/approvals/)
-* [Set auto-merge](https://docs.gitlab.com/user/project/merge_requests/auto_merge/)
+On Windows PowerShell, use `./mvnw.cmd` instead of `./mvnw`.
 
-## Test and Deploy
+Kafka topics are declared by the application and created at startup when broker permissions allow it. The telemetry simulator starts automatically through Spring scheduling.
 
-Use the built-in continuous integration in GitLab.
+### Inspect dead-letter records
 
-* [Get started with GitLab CI/CD](https://docs.gitlab.com/ee/ci/quick_start/)
-* [Analyze your code for known vulnerabilities with Static Application Security Testing (SAST)](https://docs.gitlab.com/ee/user/application_security/sast/)
-* [Deploy to Kubernetes, Amazon EC2, or Amazon ECS using Auto Deploy](https://docs.gitlab.com/ee/topics/autodevops/requirements.html)
-* [Use pull-based deployments for improved Kubernetes management](https://docs.gitlab.com/ee/user/clusters/agent/)
-* [Set up protected environments](https://docs.gitlab.com/ee/ci/environments/protected_environments.html)
+```bash
+curl http://localhost:8080/dlt/sensor-readings
+```
 
-***
+This read-only endpoint exposes recent malformed records for troubleshooting. Adjust the port to match your configuration.
 
-# Editing this README
+## CI/CD and containerization
 
-When you're ready to make this README your own, just edit this file and use the handy template below (or feel free to structure it however you want - this is just a starting point!). Thanks to [makeareadme.com](https://www.makeareadme.com/) for this template.
+The repository includes a `Dockerfile` for application containerization and a `Jenkinsfile` for CI/CD automation. Review their configuration and infrastructure requirements before running the pipeline in a new environment.
 
-## Suggestions for a good README
+## Project scope and limitations
 
-Every project is different, so consider which of these sections apply to yours. The sections used in the template are suggestions for most open source projects. Also keep in mind that while a README can be too long and detailed, too long is better than too short. If you think your README is too long, consider utilizing another form of documentation rather than cutting out information.
-
-## Name
-Choose a self-explaining name for your project.
-
-## Description
-Let people know what your project can do specifically. Provide context and add a link to any reference visitors might be unfamiliar with. A list of Features or a Background subsection can also be added here. If there are alternatives to your project, this is a good place to list differentiating factors.
-
-## Badges
-On some READMEs, you may see small images that convey metadata, such as whether or not all the tests are passing for the project. You can use Shields to add some to your README. Many services also have instructions for adding a badge.
-
-## Visuals
-Depending on what you are making, it can be a good idea to include screenshots or even a video (you'll frequently see GIFs rather than actual videos). Tools like ttygif can help, but check out Asciinema for a more sophisticated method.
-
-## Installation
-Within a particular ecosystem, there may be a common way of installing things, such as using Yarn, NuGet, or Homebrew. However, consider the possibility that whoever is reading your README is a novice and would like more guidance. Listing specific steps helps remove ambiguity and gets people to using your project as quickly as possible. If it only runs in a specific context like a particular programming language version or operating system or has dependencies that have to be installed manually, also add a Requirements subsection.
-
-## Usage
-Use examples liberally, and show the expected output if you can. It's helpful to have inline the smallest example of usage that you can demonstrate, while providing links to more sophisticated examples if they are too long to reasonably include in the README.
-
-## Support
-Tell people where they can go to for help. It can be any combination of an issue tracker, a chat room, an email address, etc.
-
-## Roadmap
-If you have ideas for releases in the future, it is a good idea to list them in the README.
-
-## Contributing
-State if you are open to contributions and what your requirements are for accepting them.
-
-For people who want to make changes to your project, it's helpful to have some documentation on how to get started. Perhaps there is a script that they should run or some environment variables that they need to set. Make these steps explicit. These instructions could also be useful to your future self.
-
-You can also document commands to lint the code or run tests. These steps help to ensure high code quality and reduce the likelihood that the changes inadvertently break something. Having instructions for running tests is especially helpful if it requires external setup, such as starting a Selenium server for testing in a browser.
-
-## Authors and acknowledgment
-Show your appreciation to those who have contributed to the project.
-
-## License
-For open source projects, say how it is licensed.
-
-## Project status
-If you have run out of energy or time for your project, put a note at the top of the README saying that development has slowed down or stopped completely. Someone may choose to fork your project or volunteer to step in as a maintainer or owner, allowing your project to keep going. You can also make an explicit request for maintainers.
+FleetPulse is an engineering prototype using simulated telemetry. The statistical alerting mechanism is implemented; the Isolation Forest component is experimental and is not claimed to be integrated into live alerting or validated against real fleet data. Verification documented so far is primarily manual; automated test coverage and production-scale deployment are future improvements.
